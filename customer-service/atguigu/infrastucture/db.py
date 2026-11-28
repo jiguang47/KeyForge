@@ -23,7 +23,7 @@ session_factory = async_sessionmaker(async_engine, expire_on_commit=False)
 
 
 # 3. 获取session
-async def get_async_session() -> AsyncGenerator[AsyncSession]:
+async def get_async_session() -> AsyncGenerator[AsyncSession, None]:
     async  with session_factory() as session:
         try:
             yield session  # 思考：不直接return  选择用yield.  结论：防止数据库连接出现oom情况（资源不够用）
