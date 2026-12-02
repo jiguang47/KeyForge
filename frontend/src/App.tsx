@@ -91,12 +91,69 @@ function WorkspaceShell() {
   );
 }
 
+interface ErrorBoundaryState {
+  error: Error | null;
+}
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = { error: null };
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error("界面渲染异常:", error, info.componentStack);
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="min-h-screen bg-[#f6f5f4] text-[#111110] flex items-center justify-center p-6">
+          <div className="max-w-[460px] w-full bg-[#ffffff] border border-[#e6e6e6] rounded-[12px] p-6 space-y-4">
+            <div className="space-y-1">
+              <h1 className="kf-heading-3 text-[#111110] m-0">当前视图渲染遇到异常</h1>
+              <p className="text-[13px] text-[#615d59] m-0 leading-relaxed">
+                {this.state.error.message || "页面状态暂时不一致，可点击下方按钮恢复。"}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="rounded-full bg-[#0075de] hover:bg-[#0064bf] text-[#ffffff] px-4 py-2 text-[13px] font-medium cursor-pointer"
+              >
+                刷新当前页面
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = "/";
+                }}
+                className="rounded-[8px] bg-[#ffffff] hover:bg-[#f6f5f4] border border-[#e6e6e6] text-[#111110] px-3.5 py-2 text-[13px] font-medium cursor-pointer"
+              >
+                返回官方商城
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <BrowserRouter>
-      <WorkspaceProvider>
-        <WorkspaceShell />
-      </WorkspaceProvider>
-    </BrowserRouter>
+    <AppErrorBoundary>
+      <BrowserRouter>
+        <WorkspaceProvider>
+          <WorkspaceShell />
+        </WorkspaceProvider>
+      </BrowserRouter>
+    </AppErrorBoundary>
   );
 }

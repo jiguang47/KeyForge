@@ -47,13 +47,14 @@ const ORDER_STATUS_TONE: Record<string, string> = {
  */
 export function OrdersListPage() {
   const navigate = useNavigate();
-  const { user, authToken, authLoading, openAuthModal, askCopilot } = useWorkspace();
+  const { buyerPersona, personasLoading, reloadPersonas, askCopilot, pushToast } = useWorkspace();
+  const authToken = buyerPersona?.access_token;
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [afterSales, setAfterSales] = useState<AfterSaleInfo[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
   const loadAll = useCallback(async () => {
-    if (!authToken || !user) {
+    if (!authToken) {
       setOrders([]);
       setAfterSales([]);
       setLoading(false);
@@ -69,16 +70,20 @@ export function OrdersListPage() {
       setAfterSales(asRes.data || []);
     } catch (err) {
       console.error("加载订单列表失败:", err);
+      pushToast(
+        "订单列表加载未成功",
+        err instanceof Error ? err.message : "请确认商城服务(:8001)已启动"
+      );
     } finally {
       setLoading(false);
     }
-  }, [authToken, user]);
+  }, [authToken, pushToast]);
 
   useEffect(() => {
-    if (!authLoading) {
+    if (!personasLoading) {
       loadAll();
     }
-  }, [authLoading, loadAll]);
+  }, [personasLoading, loadAll]);
 
   useEffect(() => {
     const onReset = () => loadAll();
@@ -86,23 +91,23 @@ export function OrdersListPage() {
     return () => window.removeEventListener("kf-data-reset", onReset);
   }, [loadAll]);
 
-  if (!authLoading && !user) {
+  if (!personasLoading && !buyerPersona) {
     return (
       <div className="max-w-[980px] mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <SurfaceCard className="p-10 text-center space-y-4 max-w-[520px] mx-auto">
           <User className="h-7 w-7 text-[#615d59] mx-auto" />
           <div className="space-y-1">
-            <h1 className="kf-heading-2 text-[#111110] m-0">请先登录账号</h1>
+            <h1 className="kf-heading-2 text-[#111110] m-0">正在连接商城身份服务</h1>
             <p className="text-[14px] text-[#615d59] m-0">
-              登录后可查看您名下的订单、顺丰保价轨迹、修改待发货地址或提交售后服务单。
+              尚未获取到演示买家身份，请确认本地商城服务（:8001）已启动。
             </p>
           </div>
           <div className="flex items-center justify-center gap-2.5 pt-1">
-            <Button variant="primary" onClick={() => openAuthModal({ tab: "login" })}>
-              登录账号
+            <Button variant="primary" onClick={reloadPersonas}>
+              重试连接
             </Button>
-            <Button variant="utility" onClick={() => openAuthModal({ tab: "register" })}>
-              注册新账号
+            <Button variant="utility" onClick={() => navigate("/")}>
+              返回商城首页
             </Button>
           </div>
         </SurfaceCard>
@@ -110,7 +115,7 @@ export function OrdersListPage() {
     );
   }
 
-  const buyerName = user?.display_name || "当前账号";
+  const buyerName = buyerPersona?.name || "当前演示买家";
 
   return (
     <div className="max-w-[980px] mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
@@ -130,7 +135,7 @@ export function OrdersListPage() {
       <section className="space-y-4">
         <h2 className="kf-heading-3 text-[#111110] m-0">全部订单 ({orders.length})</h2>
 
-        {loading ? (
+        {personasLoading || loading ? (
           <div className="space-y-3">
             <Skeleton className="h-36 w-full" />
             <Skeleton className="h-36 w-full" />
@@ -297,7 +302,8 @@ export function OrderActionPage({
   const [searchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, authToken, authLoading, openAuthModal, pushToast, askCopilot } = useWorkspace();
+  const { buyerPersona, personasLoading, reloadPersonas, pushToast, askCopilot } = useWorkspace();
+  const authToken = buyerPersona?.access_token;
 
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [logistics, setLogistics] = useState<LogisticsInfo | null>(null);
@@ -343,10 +349,16 @@ export function OrderActionPage({
   }, [authToken, orderId]);
 
   useEffect(() => {
-    if (!authLoading) {
+    if (!personasLoading) {
       loadOrderBundle();
     }
-  }, [authLoading, loadOrderBundle, location.pathname]);
+  }, [personasLoading, loadOrderBundle, location.pathname]);
+
+  useEffect(() => {
+    const onReset = () => loadOrderBundle();
+    window.addEventListener("kf-data-reset", onReset);
+    return () => window.removeEventListener("kf-data-reset", onReset);
+  }, [loadOrderBundle]);
 
   const handleConfirmCancel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -401,7 +413,7 @@ export function OrderActionPage({
     }
   };
 
-  if (authLoading || loading) {
+  if (personasLoading || loading) {
     return (
       <div className="max-w-[880px] mx-auto px-4 sm:px-6 py-8 space-y-4">
         <Skeleton className="h-8 w-48" />
@@ -410,13 +422,15 @@ export function OrderActionPage({
     );
   }
 
-  if (!user) {
+  if (!buyerPersona) {
     return (
       <div className="max-w-[880px] mx-auto px-4 sm:px-6 py-12">
         <SurfaceCard className="p-8 text-center space-y-3">
-          <div className="text-[16px] font-semibold text-[#111110]">请先登录账号查看订单 {orderId}</div>
-          <Button variant="primary" onClick={() => openAuthModal({ tab: "login" })}>
-            登录账号
+          <div className="text-[16px] font-semibold text-[#111110]">
+            正在连接商城身份服务以查看订单 {orderId}
+          </div>
+          <Button variant="primary" onClick={reloadPersonas}>
+            重试连接
           </Button>
         </SurfaceCard>
       </div>
@@ -583,46 +597,52 @@ export function OrderActionPage({
             <MapPin className="h-4 w-4 text-[#0075de]" />
             <span>修改收货地址</span>
           </div>
-          <form onSubmit={handleSaveAddress} className="space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {isTerminal ? (
+            <div className="bg-[#f6f5f4] rounded-[8px] p-4 text-[13px] text-[#31302e]">
+              该订单当前处于「{order.status_label}」终态，无法修改收货地址。如需售后支持，请提交售后服务单或联系在线客服协助。
+            </div>
+          ) : (
+            <form onSubmit={handleSaveAddress} className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[13px] font-medium text-[#31302e]">收件人姓名</label>
+                  <Input
+                    value={receiverName}
+                    onChange={(e) => setReceiverName(e.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[13px] font-medium text-[#31302e]">联系电话</label>
+                  <Input
+                    value={receiverPhone}
+                    onChange={(e) => setReceiverPhone(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
               <div className="space-y-1">
-                <label className="text-[13px] font-medium text-[#31302e]">收件人姓名</label>
+                <label className="text-[13px] font-medium text-[#31302e]">详细地址</label>
                 <Input
-                  value={receiverName}
-                  onChange={(e) => setReceiverName(e.target.value)}
+                  value={shippingAddress}
+                  onChange={(e) => setShippingAddress(e.target.value)}
                   required
                 />
               </div>
-              <div className="space-y-1">
-                <label className="text-[13px] font-medium text-[#31302e]">联系电话</label>
-                <Input
-                  value={receiverPhone}
-                  onChange={(e) => setReceiverPhone(e.target.value)}
-                  required
-                />
+              <div className="flex items-center gap-2 pt-1">
+                <Button type="submit" variant="primary" disabled={submitting}>
+                  {submitting ? "保存中…" : "保存收货信息"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="utility"
+                  onClick={() => navigate(`/me/orders/${order.id}`)}
+                >
+                  取消
+                </Button>
               </div>
-            </div>
-            <div className="space-y-1">
-              <label className="text-[13px] font-medium text-[#31302e]">详细地址</label>
-              <Input
-                value={shippingAddress}
-                onChange={(e) => setShippingAddress(e.target.value)}
-                required
-              />
-            </div>
-            <div className="flex items-center gap-2 pt-1">
-              <Button type="submit" variant="primary" disabled={submitting}>
-                {submitting ? "保存中…" : "保存收货信息"}
-              </Button>
-              <Button
-                type="button"
-                variant="utility"
-                onClick={() => navigate(`/me/orders/${order.id}`)}
-              >
-                取消
-              </Button>
-            </div>
-          </form>
+            </form>
+          )}
         </SurfaceCard>
       )}
 

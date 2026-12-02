@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-delegated: React 19 + TypeScript + Vite + Tailwind CSS + shadcn/ui frontend paired with FastAPI microservices (`customer-service` :8000, `commerce-service` :8001, `ai-service` :8002), PostgreSQL, and Redis.
+delegated: React 19 + TypeScript + Vite + Tailwind CSS + shadcn/ui frontend paired with FastAPI microservices (`customer-service` :8003, `commerce-service` :8001, `ai-service` :8002), PostgreSQL, and Redis.
 
 ## Users
 
@@ -26,7 +26,7 @@ KeyForge 键造局是一套集「精品客制化机械键盘旗舰商城 + 受�
 
 ## Operating Context
 
-买家在浏览套件参数或核对订单时随时唤起右侧 AI 装备顾问，常出现连续短句发送与中途插话（由 30ms 防抖窗口与 `snapshot_message_id` 快照机制消解）；技师在多工单并发队列中根据 AI 生成的交接摘要一键抢单响应；管理员在面试演示或日常巡检时实时对照查看前台对话与底层 Tool Call 轨迹。
+买家在浏览套件参数或核对订单时随时唤起右侧 AI 装备顾问，常出现连续短句发送与中途插话（由 120ms 防抖聚合窗口与 `snapshot_message_id` 快照机制消解）；技师在多工单并发队列中根据 AI 生成的交接摘要一键抢单响应；管理员在面试演示或日常巡检时实时对照查看前台对话与底层 Tool Call 轨迹。
 
 ## Capabilities and Constraints
 

@@ -40,7 +40,8 @@ const TECH_QUICK_REPLIES = [
 ];
 
 export function StaffWorkbenchPage() {
-  const { user, authToken, pushToast, refreshHandoffBadge } = useWorkspace();
+  const { staffPersona, pushToast, refreshHandoffBadge } = useWorkspace();
+  const authToken = staffPersona?.access_token;
   const [tickets, setTickets] = useState<HandoffTicket[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
@@ -55,19 +56,21 @@ export function StaffWorkbenchPage() {
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const selectedTicket = tickets.find((t) => t.id === selectedId) || null;
+  const selectedTicketRef = useRef<HandoffTicket | null>(null);
+  selectedTicketRef.current = selectedTicket;
 
   const loadTickets = useCallback(async () => {
     if (!authToken) return;
     try {
       const list = await api.getHandoffs(authToken);
       setTickets(list);
-      if (list.length > 0 && (!selectedId || !list.some((t) => t.id === selectedId))) {
-        setSelectedId(list[0].id);
-      }
+      setSelectedId((prev) =>
+        prev && list.some((t) => t.id === prev) ? prev : list[0]?.id ?? null
+      );
     } catch (err) {
       console.error("加载工单列表失败:", err);
     }
-  }, [authToken, selectedId]);
+  }, [authToken]);
 
   const loadTicketDetail = useCallback(
     async (ticket: HandoffTicket) => {
@@ -86,22 +89,39 @@ export function StaffWorkbenchPage() {
     [authToken]
   );
 
+  const loadTicketsRef = useRef(loadTickets);
+  loadTicketsRef.current = loadTickets;
+  const loadTicketDetailRef = useRef(loadTicketDetail);
+  loadTicketDetailRef.current = loadTicketDetail;
+
   useEffect(() => {
     loadTickets();
   }, [loadTickets]);
 
   useEffect(() => {
-    if (selectedTicket) {
-      loadTicketDetail(selectedTicket);
+    const onReset = () => {
+      setSelectedId(null);
+      loadTickets();
+    };
+    window.addEventListener("kf-data-reset", onReset);
+    return () => window.removeEventListener("kf-data-reset", onReset);
+  }, [loadTickets]);
+
+  useEffect(() => {
+    const current = selectedTicketRef.current;
+    if (current) {
+      loadTicketDetail(current);
     } else {
       setMessages([]);
       setCustomerOverview(null);
     }
-  }, [selectedTicket, loadTicketDetail]);
+  }, [selectedId, tickets.length, loadTicketDetail]);
 
   useEffect(() => {
     if (!authToken) return;
     let ws: WebSocket | null = null;
+    let connectTimer: number | null = null;
+    let reconnectTimer: number | null = null;
     let disposed = false;
 
     const connect = () => {
@@ -117,9 +137,9 @@ export function StaffWorkbenchPage() {
             setWsConnected(true);
             return;
           }
-          loadTickets();
-          if (selectedTicket) {
-            loadTicketDetail(selectedTicket);
+          loadTicketsRef.current();
+          if (selectedTicketRef.current) {
+            loadTicketDetailRef.current(selectedTicketRef.current);
           }
         } catch {
           // ignore
@@ -127,16 +147,33 @@ export function StaffWorkbenchPage() {
       };
       ws.onclose = () => {
         setWsConnected(false);
-        if (!disposed) window.setTimeout(connect, 2500);
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(connect, 2500);
+        }
+      };
+      ws.onerror = () => {
+        ws?.close();
       };
     };
 
-    connect();
+    connectTimer = window.setTimeout(connect, 25);
     return () => {
       disposed = true;
-      ws?.close();
+      if (connectTimer) window.clearTimeout(connectTimer);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (ws) {
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        if (ws.readyState === WebSocket.CONNECTING) {
+          const closingWs = ws;
+          closingWs.onopen = () => closingWs.close();
+        } else if (ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
+      }
     };
-  }, [authToken, selectedTicket, loadTickets, loadTicketDetail]);
+  }, [authToken]);
 
   useEffect(() => {
     if (chatScrollRef.current) {
@@ -197,7 +234,7 @@ export function StaffWorkbenchPage() {
         <div>
           <h1 className="kf-heading-2 text-[#111110] m-0">客服与技术支持工作台</h1>
           <p className="text-[13px] text-[#615d59] m-0 mt-0.5">
-            值班坐席：{user?.display_name || "陈工"}，承接转人工会话、VIA 固件排障与开箱外观核验
+            值班坐席：{staffPersona?.name || "陈工"}，承接转人工会话、VIA 固件排障与开箱外观核验
           </p>
         </div>
         <div className="flex items-center gap-2">

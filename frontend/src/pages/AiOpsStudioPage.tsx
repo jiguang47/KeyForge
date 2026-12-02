@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowRight,
   BookOpen,
   CheckCircle2,
   Clock,
   FileUp,
+  Radio,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -55,11 +57,14 @@ const TOOL_SKILL_MAP: Record<string, string> = {
   search_knowledge: "POLICY_SERVICE",
 };
 
+const FALLBACK_REPLY_PREFIX = "暂时无法查询到可靠的订单";
+
 function deriveHarnessStages(detail: AgentRunDetail) {
   const { run, tool_calls } = detail;
   const skillCalls = tool_calls.filter((tc) => tc.tool_name === "load_skill");
   const bizCalls = tool_calls.filter((tc) => tc.tool_name !== "load_skill");
   const totalToolMs = bizCalls.reduce((sum, tc) => sum + (tc.latency_ms ?? 0), 0);
+  const isFallbackReply = Boolean(run.outcome?.text?.startsWith(FALLBACK_REPLY_PREFIX));
 
   const explicitSkills = skillCalls
     .map((tc) => String(tc.arguments?.skill_code || ""))
@@ -75,23 +80,23 @@ function deriveHarnessStages(detail: AgentRunDetail) {
   const stage1 =
     run.state === "REQUEST_HANDOFF" && tool_calls.length === 0
       ? {
-          title: "前置情绪与高危分流",
-          badge: "System-1 直转人工",
+          title: "前置分流与权限裁剪",
+          badge: "前置直转人工",
           tone: "orange",
-          summary: "识别到固件黑屏救急或明确人工诉求，零延迟跳过大模型工具链",
+          summary: "未调用业务查询工具即触发转人工（愤怒情绪/关键词前置分流或明确人工诉求）",
         }
       : inferredSkills.length > 0
       ? {
           title: "领域路由与权限裁剪",
           badge: inferredSkills.join(" + "),
           tone: "blue",
-          summary: "通过 SkillScope 按需暴露单领域查询接口，物理隔离无关工具与写操作",
+          summary: "通过 SkillScope 按需暴露单领域只读查询接口，隔离无关工具与写操作",
         }
       : {
           title: "领域路由与权限裁剪",
           badge: "常规应答",
           tone: "muted",
-          summary: "日常问候或非商城业务范畴，本轮无需解锁底层业务查询接口",
+          summary: "日常问候或非商城业务范畴，本轮未解锁底层业务查询接口",
         };
 
   // Stage 2: 只读证据链查询
@@ -114,14 +119,21 @@ function deriveHarnessStages(detail: AgentRunDetail) {
           title: "事实与读写边界护栏",
           badge: "拦截或异常",
           tone: "orange",
-          summary: "输出未通过确定性事实校验或上游模型连接超时",
+          summary: "输出未通过确定性事实核验重试上限，或上游模型连接异常",
+        }
+      : isFallbackReply
+      ? {
+          title: "事实与读写边界护栏",
+          badge: "工具异常降级",
+          tone: "orange",
+          summary: "底层业务工具未能返回有效依据，护栏阻断无据猜测并下发安全降级提示",
         }
       : run.state === "CLARIFY"
       ? {
           title: "事实与读写边界护栏",
           badge: "CLARIFY 消歧卡",
           tone: "sky",
-          summary: `检测到多笔候选订单，自动下发 ${choices?.length ?? 0} 张订单核实卡片防止误操作`,
+          summary: `检测到多笔候选订单，下发 ${choices?.length ?? 0} 张订单核实卡片防止误操作`,
         }
       : pa
       ? {
@@ -135,21 +147,32 @@ function deriveHarnessStages(detail: AgentRunDetail) {
           title: "事实与读写边界护栏",
           badge: "工单摘要移交",
           tone: "orange",
-          summary: "已提炼结构化交接摘要并实时同步至客服工作台待接队列",
+          summary: "已生成结构化交接摘要并实时同步至客服工作台待接队列",
+        }
+      : run.state === "DECLINE"
+      ? {
+          title: "事实与读写边界护栏",
+          badge: "边界拒答保护",
+          tone: "purple",
+          summary: "超出服务权限或涉及终态不可逆写操作，诚实说明规则边界并拒绝越权承诺",
         }
       : {
           title: "事实与读写边界护栏",
-          badge: "双重校验通过",
+          badge: "输出护栏通过",
           tone: "green",
-          summary: "编号、价格数量量词与禁写承诺均通过确定性正则及语义一致性核验",
+          summary: "回复中的业务编号、数值量词与禁写承诺均通过后置确定性核验",
         };
 
   return [stage1, stage2, stage3];
 }
 
 export function AiOpsStudioPage() {
-  const { authToken, pushToast } = useWorkspace();
+  const { adminPersona, pushToast } = useWorkspace();
+  const authToken = adminPersona?.access_token;
   const [activeTab, setActiveTab] = useState<"traces" | "knowledge">("traces");
+  const [liveFollow, setLiveFollow] = useState<boolean>(true);
+  const liveFollowRef = useRef<boolean>(liveFollow);
+  liveFollowRef.current = liveFollow;
 
   const [metrics, setMetrics] = useState<{
     conversations: number;
@@ -174,42 +197,69 @@ export function AiOpsStudioPage() {
   const [kbSearchResults, setKbSearchResults] = useState<KnowledgeChunkItem[] | null>(null);
   const [uploading, setUploading] = useState<boolean>(false);
 
-  const loadTelemetry = useCallback(async () => {
-    if (!authToken) return;
-    setLoadingRuns(true);
-    try {
-      const [csM, aiM, runList, chunkList] = await Promise.all([
-        api.getCsMetrics(authToken),
-        api.getAiMetrics(authToken),
-        api.listAiRuns(authToken, 40),
-        api.listKnowledge(authToken),
-      ]);
-      setMetrics({ ...csM, ...aiM });
-      setRuns(runList);
-      setChunks(chunkList);
-      if (runList.length > 0 && (!selectedRunId || !runList.some((r) => r.id === selectedRunId))) {
-        setSelectedRunId(runList[0].id);
+  const loadTelemetry = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!authToken) return;
+      if (!opts?.silent) {
+        setLoadingRuns(true);
       }
-    } catch (err) {
-      console.error("加载监控数据失败:", err);
-    } finally {
-      setLoadingRuns(false);
-    }
-  }, [authToken, selectedRunId]);
+      try {
+        const [csM, aiM, runList, chunkList] = await Promise.all([
+          api.getCsMetrics(authToken),
+          api.getAiMetrics(authToken),
+          api.listAiRuns(authToken, 40),
+          api.listKnowledge(authToken),
+        ]);
+        setMetrics({ ...csM, ...aiM });
+        setRuns(runList);
+        setChunks(chunkList);
+        setSelectedRunId((prev) => {
+          if (runList.length === 0) return null;
+          if (liveFollowRef.current) return runList[0].id;
+          return prev && runList.some((r) => r.id === prev) ? prev : runList[0].id;
+        });
+      } catch (err) {
+        if (!opts?.silent) {
+          console.error("加载监控数据失败:", err);
+        }
+      } finally {
+        if (!opts?.silent) {
+          setLoadingRuns(false);
+        }
+      }
+    },
+    [authToken]
+  );
 
   useEffect(() => {
     loadTelemetry();
   }, [loadTelemetry]);
 
   useEffect(() => {
+    if (!authToken || !liveFollow || activeTab !== "traces") return;
+    const timer = window.setInterval(() => {
+      loadTelemetry({ silent: true });
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [authToken, liveFollow, activeTab, loadTelemetry]);
+
+  useEffect(() => {
     if (!authToken || !selectedRunId) {
       setRunDetail(null);
       return;
     }
+    let cancelled = false;
     api
       .getAiRunDetail(authToken, selectedRunId)
-      .then((res) => setRunDetail(res))
-      .catch(() => setRunDetail(null));
+      .then((res) => {
+        if (!cancelled) setRunDetail(res);
+      })
+      .catch(() => {
+        if (!cancelled) setRunDetail(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [authToken, selectedRunId]);
 
   const handleSearchKb = async (e: React.FormEvent) => {
@@ -219,7 +269,7 @@ export function AiOpsStudioPage() {
       const res = await api.searchKnowledge(authToken, kbQuery.trim());
       setKbSearchResults(res);
     } catch (err) {
-      pushToast("检索未成功", err instanceof Error ? err.message : "请检查服务状态");
+      pushToast("检索未成功", err instanceof Error ? err.message : "请检查 AI 服务(:8002)状态");
     }
   };
 
@@ -252,6 +302,9 @@ export function AiOpsStudioPage() {
   };
 
   const harnessStages = runDetail ? deriveHarnessStages(runDetail) : [];
+  const totalRuns = metrics?.agent_runs ?? 0;
+  const failedRuns = metrics?.failed_runs ?? 0;
+  const failureRate = totalRuns > 0 ? ((failedRuns / totalRuns) * 100).toFixed(1) : "0.0";
 
   return (
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -265,7 +318,7 @@ export function AiOpsStudioPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex bg-[#ffffff] border border-[#e6e6e6] rounded-[8px] p-0.5">
             <button
               type="button"
@@ -291,7 +344,28 @@ export function AiOpsStudioPage() {
             </button>
           </div>
 
-          <Button variant="utility" size="sm" onClick={loadTelemetry}>
+          {activeTab === "traces" && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !liveFollow;
+                setLiveFollow(next);
+                if (next && runs.length > 0) {
+                  setSelectedRunId(runs[0].id);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1 rounded-[8px] border text-[13px] font-medium cursor-pointer transition-colors ${
+                liveFollow
+                  ? "bg-[#ffffff] border-[#0075de] text-[#0075de]"
+                  : "bg-[#ffffff] border-[#e6e6e6] text-[#615d59] hover:text-[#111110]"
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" />
+              <span>{liveFollow ? "实时跟随 (5s)" : "跟随已暂停"}</span>
+            </button>
+          )}
+
+          <Button variant="utility" size="sm" onClick={() => loadTelemetry()}>
             <RefreshCw className="h-3.5 w-3.5" />
             <span>刷新数据</span>
           </Button>
@@ -300,41 +374,44 @@ export function AiOpsStudioPage() {
 
       {/* 顶部单卡片四栏分割核心运行指标 */}
       <SurfaceCard className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#e6e6e6]">
-        <div className="p-4 space-y-1">
-          <div className="text-[12px] text-[#615d59]">累计推理轮次</div>
-          <div className="text-[22px] font-bold text-[#111110] tabular-nums">
-            {metrics?.agent_runs ?? 0}{" "}
-            <span className="text-[12px] font-normal text-[#615d59]">
-              轮（工具查询 {metrics?.total_tool_calls ?? 0} 次）
-            </span>
+        <div className="p-4 space-y-1 border-r border-[#e6e6e6] lg:border-r-0">
+          <div className="text-[12px] text-[#615d59]">累计推理轮次与执行异常率</div>
+          <div className="text-[22px] font-bold text-[#111110] tabular-nums leading-tight">
+            {totalRuns} <span className="text-[13px] font-medium text-[#615d59]">轮</span>
+          </div>
+          <div className="text-[12px] text-[#615d59] tabular-nums">
+            工具 {metrics?.total_tool_calls ?? 0} 次 · 异常率 {failureRate}%
           </div>
         </div>
 
         <div className="p-4 space-y-1">
           <div className="text-[12px] text-[#615d59]">平均端到端耗时</div>
-          <div className="text-[22px] font-bold text-[#111110] tabular-nums">
+          <div className="text-[22px] font-bold text-[#111110] tabular-nums leading-tight">
             {metrics?.average_latency_ms ?? 0}{" "}
-            <span className="text-[12px] font-normal text-[#615d59]">ms</span>
+            <span className="text-[13px] font-medium text-[#615d59]">ms</span>
           </div>
+          <div className="text-[12px] text-[#615d59]">含多步查询与护栏校验</div>
         </div>
 
-        <div className="p-4 space-y-1">
+        <div className="p-4 space-y-1 border-r border-[#e6e6e6] lg:border-r-0">
           <div className="text-[12px] text-[#615d59]">累计 Token 消耗</div>
-          <div className="text-[22px] font-bold text-[#111110] tabular-nums">
-            {((metrics?.input_tokens ?? 0) + (metrics?.output_tokens ?? 0)).toLocaleString()}{" "}
-            <span className="text-[12px] font-normal text-[#615d59]">
-              输入 {metrics?.input_tokens ?? 0} / 输出 {metrics?.output_tokens ?? 0}
-            </span>
+          <div className="text-[22px] font-bold text-[#111110] tabular-nums leading-tight">
+            {((metrics?.input_tokens ?? 0) + (metrics?.output_tokens ?? 0)).toLocaleString()}
+          </div>
+          <div className="text-[12px] text-[#615d59] tabular-nums">
+            输入 {(metrics?.input_tokens ?? 0).toLocaleString()} / 输出{" "}
+            {(metrics?.output_tokens ?? 0).toLocaleString()}
           </div>
         </div>
 
         <div className="p-4 space-y-1">
           <div className="text-[12px] text-[#615d59]">人机协同会话</div>
-          <div className="text-[22px] font-bold text-[#111110] tabular-nums">
+          <div className="text-[22px] font-bold text-[#111110] tabular-nums leading-tight">
             {metrics?.conversations ?? 0}{" "}
-            <span className="text-[12px] font-normal text-[#615d59]">
-              总会话（转接人工 {metrics?.handoffs ?? 0} 单）
-            </span>
+            <span className="text-[13px] font-medium text-[#615d59]">总会话</span>
+          </div>
+          <div className="text-[12px] text-[#615d59] tabular-nums">
+            转接人工 {metrics?.handoffs ?? 0} 单
           </div>
         </div>
       </SurfaceCard>
@@ -363,13 +440,18 @@ export function AiOpsStudioPage() {
               </div>
             ) : (
               <div className="divide-y divide-[#e6e6e6]">
-                {runs.map((r) => {
+                {runs.map((r, idx) => {
                   const selected = r.id === selectedRunId;
                   return (
                     <button
                       key={r.id}
                       type="button"
-                      onClick={() => setSelectedRunId(r.id)}
+                      onClick={() => {
+                        setSelectedRunId(r.id);
+                        if (idx > 0 && liveFollow) {
+                          setLiveFollow(false);
+                        }
+                      }}
                       className={`w-full text-left rounded-[8px] p-3 transition-colors cursor-pointer ${
                         selected ? "bg-[#f6f5f4]" : "bg-[#ffffff] hover:bg-[#f6f5f4]"
                       }`}
@@ -383,7 +465,7 @@ export function AiOpsStudioPage() {
                         </span>
                       </div>
                       <p className="mt-1.5 text-[12px] text-[#31302e] line-clamp-2 m-0">
-                        {r.preview || r.id}
+                        {(r.preview || r.id).replace(/\*\*|`/g, "")}
                       </p>
                       <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#615d59]">
                         <span className="kf-mono">{r.id.slice(0, 16)}</span>
@@ -429,18 +511,26 @@ export function AiOpsStudioPage() {
                   </div>
                 </div>
 
-                {/* 三段式 Agent Harness 执行阶段条 */}
+                {/* 三段式 Agent Harness 执行阶段流水线 */}
                 <div className="space-y-2">
-                  <div className="text-[13px] font-semibold text-[#111110]">
-                    Agent Harness 三段式执行与护栏摘要
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[13px] font-semibold text-[#111110]">
+                      Agent Harness 三段式执行流水线
+                    </span>
+                    <span className="text-[11.5px] text-[#615d59]">
+                      基于持久化 reply_type 与工具调用证据链还原
+                    </span>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[#e6e6e6] border border-[#e6e6e6] rounded-[10px] bg-[#f6f5f4]">
                     {harnessStages.map((stg, idx) => (
-                      <div key={stg.title} className="p-3.5 space-y-1.5">
+                      <div key={stg.title} className="p-3.5 space-y-1.5 relative">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-[12px] font-semibold text-[#111110]">
                             {idx + 1}. {stg.title}
                           </span>
+                          {idx < harnessStages.length - 1 && (
+                            <ArrowRight className="hidden md:inline h-3.5 w-3.5 text-[#a39e98] shrink-0" />
+                          )}
                         </div>
                         <div>
                           <StatusPill tone={stg.tone} className="kf-mono text-[11px]">
@@ -463,7 +553,7 @@ export function AiOpsStudioPage() {
                       {runDetail.run.outcome?.text || "（无文本输出）"}
                     </div>
                     {runDetail.run.outcome?.page_action && (
-                      <div className="pt-2 border-t border-[#e6e6e6] flex items-center justify-between text-[12px]">
+                      <div className="pt-2 border-t border-[#e6e6e6] flex flex-wrap items-center justify-between gap-2 text-[12px]">
                         <span className="font-medium text-[#0075de]">
                           下发白名单页面入口：{runDetail.run.outcome.page_action.label}
                         </span>
@@ -480,9 +570,9 @@ export function AiOpsStudioPage() {
                   </div>
                 </div>
 
-                {/* 工具调用原始证据链 */}
+                {/* 工具调用原始证据链（默认展开首条，长链路可按需折叠审查） */}
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[13px] font-semibold text-[#111110]">
                       底层工具调用证据链 ({runDetail.tool_calls.length})
                     </span>
@@ -493,48 +583,52 @@ export function AiOpsStudioPage() {
 
                   {runDetail.tool_calls.length === 0 ? (
                     <div className="bg-[#f6f5f4] rounded-[8px] p-3.5 text-[13px] text-[#615d59]">
-                      本轮未调用外部查询接口（前置情绪分流直接转人工或日常礼貌应答）。
+                      本轮未调用外部查询接口（前置分流转人工或日常礼貌应答）。
                     </div>
                   ) : (
-                    <div className="divide-y divide-[#e6e6e6] border-t border-b border-[#e6e6e6]">
+                    <div className="space-y-2">
                       {runDetail.tool_calls.map((tc, index) => (
-                        <div key={tc.id} className="py-3.5 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <Wrench className="h-3.5 w-3.5 text-[#0075de]" />
-                              <span className="kf-mono text-[13px] font-semibold text-[#111110]">
+                        <details
+                          key={tc.id}
+                          open={index === 0}
+                          className="group rounded-[8px] border border-[#e6e6e6] bg-[#ffffff]"
+                        >
+                          <summary className="px-3.5 py-2.5 flex items-center justify-between gap-2 cursor-pointer select-none list-none">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <Wrench className="h-3.5 w-3.5 text-[#0075de] shrink-0" />
+                              <span className="kf-mono text-[13px] font-semibold text-[#111110] truncate">
                                 #{index + 1} {tc.tool_name}
                               </span>
                               {tc.success ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-[#1aae39] font-medium">
+                                <span className="inline-flex items-center gap-1 text-[11px] text-[#1aae39] font-medium shrink-0">
                                   <CheckCircle2 className="h-3 w-3" /> 成功
                                 </span>
                               ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] text-[#dd5b00] font-medium">
+                                <span className="inline-flex items-center gap-1 text-[11px] text-[#dd5b00] font-medium shrink-0">
                                   <XCircle className="h-3 w-3" /> 失败
                                 </span>
                               )}
                             </div>
-                            <span className="kf-mono text-[12px] text-[#615d59]">
+                            <span className="kf-mono text-[12px] text-[#615d59] shrink-0">
                               {tc.latency_ms ?? 0}ms
                             </span>
-                          </div>
+                          </summary>
 
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <div className="px-3.5 pb-3.5 pt-2 border-t border-[#e6e6e6] grid grid-cols-1 md:grid-cols-2 gap-2.5">
                             <div className="bg-[#f6f5f4] rounded-[6px] p-2.5 overflow-x-auto">
                               <div className="text-[11px] text-[#615d59] mb-1">入参载荷</div>
                               <pre className="kf-mono text-[11px] text-[#111110] m-0 whitespace-pre-wrap">
                                 {JSON.stringify(tc.arguments, null, 2)}
                               </pre>
                             </div>
-                            <div className="bg-[#f6f5f4] rounded-[6px] p-2.5 max-h-40 overflow-y-auto">
+                            <div className="bg-[#f6f5f4] rounded-[6px] p-2.5 max-h-48 overflow-y-auto">
                               <div className="text-[11px] text-[#615d59] mb-1">真实返回证据</div>
                               <pre className="kf-mono text-[11px] text-[#31302e] m-0 whitespace-pre-wrap">
                                 {JSON.stringify(tc.result, null, 2)}
                               </pre>
                             </div>
                           </div>
-                        </div>
+                        </details>
                       ))}
                     </div>
                   )}

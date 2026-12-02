@@ -26,6 +26,9 @@ export function TopNav() {
     copilotOpen,
     setCopilotOpen,
     openHandoffCount,
+    refreshHandoffBadge,
+    serviceHealth,
+    refreshServiceHealth,
     pushToast,
   } = useWorkspace();
 
@@ -33,11 +36,26 @@ export function TopNav() {
   const [resetting, setResetting] = useState(false);
   const buyerOptions = personas.filter((p) => p.role === "user");
 
+  const onlineCount = serviceHealth
+    ? Number(serviceHealth.commerce) + Number(serviceHealth.ai) + Number(serviceHealth.customer)
+    : null;
+
+  const healthTooltip = serviceHealth
+    ? `商城 :8001 ${serviceHealth.commerce ? "在线" : "离线"} | AI :8002 ${
+        serviceHealth.ai ? "在线" : "离线"
+      } | 会话 :8003 ${serviceHealth.customer ? "在线" : "离线"}（点击立即复检）`
+    : "正在检测微服务运行状态…";
+
   const switchPortal = (target: PortalView) => {
-    setPortal(target);
     setMobileMenuOpen(false);
-    if (target === "storefront" && !location.pathname.startsWith("/me") && location.pathname !== "/") {
-      navigate("/");
+    if (target === "storefront") {
+      if (!location.pathname.startsWith("/me") && location.pathname !== "/") {
+        navigate("/");
+      } else {
+        setPortal("storefront");
+      }
+    } else {
+      setPortal(target);
     }
   };
 
@@ -45,10 +63,14 @@ export function TopNav() {
     setResetting(true);
     try {
       const res = await api.resetDemoData();
-      pushToast("订单与库存已重置", res.message);
+      await Promise.all(
+        buyerOptions.map((p) => api.switchToAi(p.access_token).catch(() => undefined))
+      );
+      await refreshHandoffBadge();
+      pushToast("演示数据与会话状态已重置", res.message);
       window.dispatchEvent(new CustomEvent("kf-data-reset"));
     } catch (err) {
-      pushToast("重置未成功", err instanceof Error ? err.message : "请检查商城服务状态");
+      pushToast("重置未成功", err instanceof Error ? err.message : "请检查商城服务(:8001)状态");
     } finally {
       setResetting(false);
     }
@@ -62,8 +84,11 @@ export function TopNav() {
           <button
             type="button"
             onClick={() => {
-              setPortal("storefront");
-              navigate("/");
+              if (location.pathname !== "/" || location.search) {
+                navigate("/");
+              } else {
+                setPortal("storefront");
+              }
             }}
             className="flex items-center gap-2 text-left cursor-pointer shrink-0 group"
           >
@@ -81,7 +106,10 @@ export function TopNav() {
           </button>
 
           {portal === "storefront" && (
-            <nav aria-label="商城主导航" className="hidden md:flex items-center gap-0.5 shrink-0 pl-1">
+            <nav
+              aria-label="商城主导航"
+              className="hidden md:flex items-center gap-0.5 shrink-0 pl-1"
+            >
               <Link
                 to="/"
                 className={`px-2.5 py-1.5 rounded-[6px] text-[13px] font-medium whitespace-nowrap transition-colors ${
@@ -163,8 +191,53 @@ export function TopNav() {
           </button>
         </div>
 
-        {/* 右侧：买家账号切换 + 在线客服 */}
+        {/* 右侧：服务健康胶囊 + 买家账号切换 + 重置 + 在线客服 */}
         <div className="hidden md:flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={refreshServiceHealth}
+            title={healthTooltip}
+            aria-label={healthTooltip}
+            className="inline-flex items-center gap-1.5 rounded-[8px] bg-[#f6f5f4] hover:bg-[#f0efed] border border-[#e6e6e6] px-2.5 py-1.5 text-[12px] text-[#31302e] cursor-pointer transition-colors"
+          >
+            <span className="inline-flex items-center gap-1">
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  serviceHealth == null
+                    ? "bg-[#a39e98]"
+                    : serviceHealth.commerce
+                    ? "bg-[#1aae39]"
+                    : "bg-[#dd5b00]"
+                }`}
+              />
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  serviceHealth == null
+                    ? "bg-[#a39e98]"
+                    : serviceHealth.ai
+                    ? "bg-[#1aae39]"
+                    : "bg-[#dd5b00]"
+                }`}
+              />
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  serviceHealth == null
+                    ? "bg-[#a39e98]"
+                    : serviceHealth.customer
+                    ? "bg-[#1aae39]"
+                    : "bg-[#dd5b00]"
+                }`}
+              />
+            </span>
+            <span className="hidden xl:inline font-medium tabular-nums">
+              {onlineCount == null
+                ? "检测中"
+                : onlineCount === 3
+                ? "3 服务在线"
+                : `${onlineCount}/3 在线`}
+            </span>
+          </button>
+
           {portal === "storefront" && buyerOptions.length > 0 && (
             <div className="inline-flex items-center gap-1.5 bg-[#f6f5f4] border border-[#e6e6e6] rounded-[8px] px-2.5 py-1">
               <UserCheck className="h-3.5 w-3.5 text-[#615d59] shrink-0" />
@@ -187,8 +260,8 @@ export function TopNav() {
             type="button"
             onClick={handleResetDemo}
             disabled={resetting}
-            title="恢复默认商品库存与订单数据"
-            aria-label="恢复默认商品库存与订单数据"
+            title="恢复默认商品库存、订单数据与智能客服接待模式"
+            aria-label="恢复默认商品库存、订单数据与智能客服接待模式"
             className="inline-flex items-center gap-1 rounded-[8px] bg-[#ffffff] hover:bg-[#f6f5f4] border border-[#e6e6e6] px-2.5 py-1.5 text-[13px] font-medium text-[#31302e] whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             <RotateCcw className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
@@ -278,43 +351,58 @@ export function TopNav() {
             </button>
           </div>
 
-          {portal === "storefront" && (
-            <div className="pt-2 border-t border-[#e6e6e6] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Link
-                  to="/"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="px-3 py-1.5 rounded-[6px] bg-[#f6f5f4] text-[13px] font-medium text-[#111110]"
-                >
-                  在售器材
-                </Link>
-                <Link
-                  to="/me"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#f6f5f4] text-[13px] font-medium text-[#111110]"
-                >
-                  <Package className="h-3.5 w-3.5" /> 我的订单
-                </Link>
-              </div>
-              {buyerOptions.length > 0 && (
-                <select
-                  aria-label="移动端切换买家账号"
-                  value={buyerPersona?.id || ""}
-                  onChange={(e) => {
-                    setBuyerPersonaId(e.target.value);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="rounded-[6px] border border-[#e6e6e6] bg-[#f6f5f4] px-2.5 py-1.5 text-[13px] text-[#111110]"
-                >
-                  {buyerOptions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name.split(" · ")[0]}
-                    </option>
-                  ))}
-                </select>
+          <div className="pt-2 border-t border-[#e6e6e6] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {portal === "storefront" && (
+                <>
+                  <Link
+                    to="/"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="px-3 py-1.5 rounded-[6px] bg-[#f6f5f4] text-[13px] font-medium text-[#111110]"
+                  >
+                    在售器材
+                  </Link>
+                  <Link
+                    to="/me"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#f6f5f4] text-[13px] font-medium text-[#111110]"
+                  >
+                    <Package className="h-3.5 w-3.5" /> 我的订单
+                  </Link>
+                </>
               )}
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  handleResetDemo();
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[6px] border border-[#e6e6e6] bg-[#ffffff] text-[13px] font-medium text-[#31302e]"
+              >
+                <RotateCcw className={`h-3.5 w-3.5 ${resetting ? "animate-spin" : ""}`} />
+                <span>重置数据</span>
+              </button>
             </div>
-          )}
+
+            {portal === "storefront" && buyerOptions.length > 0 && (
+              <select
+                aria-label="移动端切换买家账号"
+                value={buyerPersona?.id || ""}
+                onChange={(e) => {
+                  setBuyerPersonaId(e.target.value);
+                  setMobileMenuOpen(false);
+                }}
+                className="rounded-[6px] border border-[#e6e6e6] bg-[#f6f5f4] px-2.5 py-1.5 text-[13px] text-[#111110]"
+              >
+                {buyerOptions.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name.split(" · ")[0]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         </div>
       )}
     </header>

@@ -9,6 +9,13 @@ services:
       POSTGRES_DB: keyforge_cs
     ports:
       - "127.0.0.1:5432:5432"
+    volumes:
+      - ./docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keyforge -d keyforge_cs"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
   redis:
     image: redis:7-alpine
@@ -16,3 +23,8 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15

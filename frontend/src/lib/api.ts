@@ -1,9 +1,17 @@
+const env = import.meta.env;
+
 export const API_ENDPOINTS = {
-  customer: "http://127.0.0.1:8003/api/v1",
-  customerWs: "ws://127.0.0.1:8003/api/v1/realtime",
-  commerce: "http://127.0.0.1:8001/api/v1",
-  ai: "http://127.0.0.1:8002/api/v1",
+  customer: env.VITE_CUSTOMER_API || "http://127.0.0.1:8003/api/v1",
+  customerWs: env.VITE_CUSTOMER_WS || "ws://127.0.0.1:8003/api/v1/realtime",
+  commerce: env.VITE_COMMERCE_API || "http://127.0.0.1:8001/api/v1",
+  ai: env.VITE_AI_API || "http://127.0.0.1:8002/api/v1",
 };
+
+export interface ServiceHealthState {
+  commerce: boolean;
+  ai: boolean;
+  customer: boolean;
+}
 
 export interface DemoPersona {
   id: string;
@@ -196,7 +204,31 @@ async function requestJson<T>(url: string, token?: string, init?: RequestInit): 
   return (text ? JSON.parse(text) : {}) as T;
 }
 
+async function probeHealth(apiBase: string): Promise<boolean> {
+  const healthUrl = `${apiBase.replace(/\/api\/v1\/?$/, "")}/health`;
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 2000);
+  try {
+    const res = await fetch(healthUrl, { signal: ctrl.signal });
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export const api = {
+  // Service Health (:8001, :8002, :8003)
+  checkServiceHealth: async (): Promise<ServiceHealthState> => {
+    const [commerce, ai, customer] = await Promise.all([
+      probeHealth(API_ENDPOINTS.commerce),
+      probeHealth(API_ENDPOINTS.ai),
+      probeHealth(API_ENDPOINTS.customer),
+    ]);
+    return { commerce, ai, customer };
+  },
+
   // Auth & Personas
   getPersonas: () =>
     requestJson<{ personas: DemoPersona[] }>(`${API_ENDPOINTS.commerce}/auth/personas`),
@@ -281,7 +313,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  // Customer Chat & Handoff (:8000)
+  // Customer Chat & Handoff (:8003)
   getChatHistory: (token: string) =>
     requestJson<{
       conversation_id: string;
@@ -296,8 +328,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  switchToAi: (token: string) =>
+    requestJson<{ conversation_id: string; conversation_mode: string }>(
+      `${API_ENDPOINTS.customer}/chat/switch-to-ai`,
+      token,
+      { method: "POST" }
+    ),
 
-  // Staff Workbench (:8000 & :8001)
+  // Staff Workbench (:8003 & :8001)
   getHandoffs: (staffToken: string) =>
     requestJson<HandoffTicket[]>(`${API_ENDPOINTS.customer}/handoffs`, staffToken),
   getHandoffMessages: (staffToken: string, handoffId: string) =>

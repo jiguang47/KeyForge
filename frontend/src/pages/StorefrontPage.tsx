@@ -107,6 +107,7 @@ export function StorefrontPage() {
 
   const [allProducts, setAllProducts] = useState<ProductItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadFailed, setLoadFailed] = useState<boolean>(false);
   const [category, setCategory] = useState<string>("全部");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [activeProduct, setActiveProduct] = useState<ProductItem | null>(null);
@@ -115,11 +116,13 @@ export function StorefrontPage() {
 
   const fetchCatalog = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
       const res = await api.listCatalog("全部", "");
       setAllProducts(res.items || []);
     } catch (err) {
       console.error("加载商品目录失败:", err);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -128,6 +131,15 @@ export function StorefrontPage() {
   useEffect(() => {
     fetchCatalog();
   }, [fetchCatalog]);
+
+  useEffect(() => {
+    if (!activeProduct) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActiveProduct(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeProduct]);
 
   useEffect(() => {
     const onReset = () => fetchCatalog();
@@ -303,6 +315,20 @@ export function StorefrontPage() {
               </SurfaceCard>
             ))}
           </div>
+        ) : loadFailed && allProducts.length === 0 ? (
+          <SurfaceCard className="p-10 text-center space-y-3 bg-[#ffffff]">
+            <div className="text-[16px] font-semibold text-[#111110]">
+              商城目录服务暂未就绪
+            </div>
+            <p className="text-[14px] text-[#615d59] m-0">
+              请确认本地商城服务（:8001）已启动，随后点击下方按钮重新加载在售器材。
+            </p>
+            <div className="pt-1 flex items-center justify-center gap-2">
+              <Button variant="primary" onClick={fetchCatalog}>
+                重新加载目录
+              </Button>
+            </div>
+          </SurfaceCard>
         ) : filteredProducts.length === 0 ? (
           <SurfaceCard className="p-10 text-center space-y-3 bg-[#ffffff]">
             <div className="text-[16px] font-semibold text-[#111110]">
