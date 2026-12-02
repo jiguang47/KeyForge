@@ -1,7 +1,7 @@
 [project]
-name = "ecommerce-customer-service"
-version = "1.0.0"
-description = "对话、实时消息和人工转接服务"
+name = "keyforge-customer-service"
+version = "2.0.0"
+description = "KeyForge 键造局 — 智能会话防抖、实时事件网关与客制化技师工单服务"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.116.0",

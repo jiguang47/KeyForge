@@ -13,3 +13,10 @@ __pycache__/
 
 # IDE and OS
 .idea/
+.DS_Store
+
+# Frontend / Node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo

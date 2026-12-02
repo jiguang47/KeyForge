@@ -1,0 +1,2 @@
+class ValidateAgentOutError(ValueError):
+    pass

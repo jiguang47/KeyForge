@@ -1,7 +1,7 @@
 [project]
-name = "ecommerce-ai-service"
-version = "1.0.0"
-description = "电商智能客服 AI 服务"
+name = "keyforge-ai-service"
+version = "2.0.0"
+description = "KeyForge 键造局 — 受控只读 Agent Harness 与多层护栏服务"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.116.0",

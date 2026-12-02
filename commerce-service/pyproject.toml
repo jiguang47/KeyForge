@@ -1,0 +1,14 @@
+[project]
+name = "keyforge-commerce-service"
+version = "2.0.0"
+description = "KeyForge 键造局 — 客制化机械键盘商品目录、订单履约、顺丰保价物流与售后核心服务"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.116.0",
+    "psycopg[binary]>=3.2.9",
+    "pydantic-settings>=2.10.1",
+    "pydantic>=2.11.0",
+    "pyjwt>=2.10.1",
+    "sqlalchemy>=2.0.41",
+    "uvicorn[standard]>=0.35.0"
+]
